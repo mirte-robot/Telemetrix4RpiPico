@@ -46,6 +46,7 @@ add_executable(
   Telemetrix4RpiPico
   src/Telemetrix4RpiPico.cpp
   src/mirte_master.cpp
+  src/persistent_settings.cpp
   src/i2c_helpers.cpp
   src/uart.cpp
   src/serialization.cpp
@@ -112,6 +113,7 @@ target_link_libraries(
   hardware_dma
   hardware_spi
   hardware_flash
+  pico_flash
   pico_sync
   pico_multicore
   pico_ssd1306

@@ -1,6 +1,7 @@
 #include "hardware/i2c.h"
 
 #include "module/tmx_ssd1306_Module.hpp"
+#include "persistent_settings.hpp"
 
 void TmxSSD1306::readModule() {
   // This is a dummy function, as the SSD1306 does not have any data to read
@@ -69,11 +70,17 @@ TmxSSD1306::TmxSSD1306(std::vector<uint8_t> &data) {
 
   // Ensure this firmware is compatible with other tmx versions.
   auto address = (data.size() > 1) ? data[1] : 0x3C;
+  // Optional third byte: rotate the display 180 degrees.
+  // pico-ssd1306 setOrientation(0) is the normal (remapped) orientation,
+  // setOrientation(1) turns the remap off, flipping the image.
+  bool flip = (data.size() > 2) ? (data[2] != 0) : false;
 
   this->display = new pico_ssd1306::SSD1306(i2c_port, address,
                                             pico_ssd1306::Size::W128xH64);
   this->display->setPostWrite(true);
-  this->display->setOrientation(0);
+  this->display->setOrientation(flip ? 1 : 0);
+  // Remember it, so the boot logo uses the same orientation next power-up.
+  settings_set_oled_flip(data[0] ? 1 : 0, flip);
 
   this->display->setBuffer(this->frameBuffer.get());
 

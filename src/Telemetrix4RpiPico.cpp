@@ -49,6 +49,7 @@
 #include "mirte_master.hpp"
 #include "sensors/sonar.hpp"
 #include "serialization.hpp"
+#include "pico/flash.h"
 #include <functional>
 /*******************************************************************
  *              GLOBAL VARIABLES, AND STORAGE
@@ -1476,42 +1477,18 @@ void reset_to_bootloader() {
   }
 }
 
-#include "hardware/flash.h"
-
-#define FLASH_TARGET_OFFSET (256 * 1024)
-
-const uint8_t *flash_target_contents =
-    (const uint8_t *)(XIP_BASE + FLASH_TARGET_OFFSET);
+#include "persistent_settings.hpp"
 
 void get_id() {
-  int id[] = {2, GET_ID, 0};
-  id[2] = (uint8_t)(flash_target_contents[0]); // get the id from the flash,
-                                               // just the first byte
+  int id[] = {2, GET_ID, settings_get_id()};
   serial_write(id, 3);
 }
 
 void set_id() {
   // msg format: 2, SET_ID, new_id
   uint8_t new_id = command_buffer[1];
-  int id_msg[] = {2, SET_ID, new_id};
-  if (new_id ==
-      flash_target_contents[0]) { // no need to write anything to flash
-    serial_write(id_msg, 3);
-
-    return;
-  }
-  uint8_t new_id_array[FLASH_PAGE_SIZE] = {0};
-  new_id_array[0] = new_id;
-  uint32_t ints = save_and_disable_interrupts();
-
-  static_assert(FLASH_PAGE_SIZE == 256);
-
-  flash_range_erase(FLASH_TARGET_OFFSET,
-                    FLASH_SECTOR_SIZE); // required to erase before writing
-
-  flash_range_program(FLASH_TARGET_OFFSET, new_id_array, FLASH_PAGE_SIZE);
-  restore_interrupts(ints);
-
+  settings_set_id(new_id); // only writes flash when the id changes
+  int id_msg[] = {2, SET_ID, settings_get_id()};
   serial_write(id_msg, 3);
 }
 
@@ -1657,6 +1634,8 @@ int main() {
 
 void core1_main() {
   // slow tasks should be done on this core to speed up the main core
+  // Let core 0 pause this core while it writes settings to flash.
+  flash_safe_execute_core_init();
   auto last_scan = time_us_32();
   int x = 0;
   while (true) {

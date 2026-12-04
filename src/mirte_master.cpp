@@ -3,12 +3,16 @@ bool is_mm = false; // whether the board is a mirte master pcb, determined by
                     // checking if the uart pins are tied together
 
 #include "Telemetrix4RpiPico.hpp"
+#include "persistent_settings.hpp"
 
 void show_boot_screen(i2c_inst *i2c) {
   auto mirte_master_display =
       pico_ssd1306::SSD1306(i2c, 0x3C, pico_ssd1306::Size::W128xH64);
   mirte_master_display.setPostWrite(false);
-  mirte_master_display.setOrientation(0);
+  // Use the flip setting the oled module saved during the last ROS run, as
+  // the config from ROS is not there yet at boot.
+  bool flip = settings_get_oled_flip(i2c_get_index(i2c));
+  mirte_master_display.setOrientation(flip ? 1 : 0);
 
   mirte_master_display.clear();
   mirte_master_display.addBitmapImage(0, 0, 128, 64, mirte_logo);
