@@ -46,6 +46,8 @@ add_executable(
   Telemetrix4RpiPico
   src/Telemetrix4RpiPico.cpp
   src/mirte_master.cpp
+  src/last_words.cpp
+  src/boot_screen.cpp
   src/persistent_settings.cpp
   src/i2c_helpers.cpp
   src/uart.cpp

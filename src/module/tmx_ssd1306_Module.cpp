@@ -1,6 +1,9 @@
+#include <algorithm>
+
 #include "hardware/i2c.h"
 
 #include "module/tmx_ssd1306_Module.hpp"
+#include "last_words.hpp"
 #include "persistent_settings.hpp"
 
 void TmxSSD1306::readModule() {
@@ -21,6 +24,31 @@ void TmxSSD1306::updModule() {
 void TmxSSD1306::writeModule(std::vector<uint8_t> &data) {
   // byte0: 0: text, 1: text write, 2: binary data, 3: binary write
   if (data.size() == 0) {
+    return;
+  }
+  // The last words are only stored here, they are shown when the computer is
+  // gone (see resetModule and the boot screen).
+  if (data[0] == MessageType::LAST_WORDS_START) {
+    last_words_start(data.size() > 1 && data[1] != 0);
+    return;
+  }
+  if (data[0] == MessageType::LAST_WORDS_FINAL) {
+    last_words_start_final(data.size() > 1 && data[1] != 0);
+    return;
+  }
+  if (data[0] == MessageType::LAST_WORDS_TEXT) {
+    if (data.size() > 1) {
+      uint8_t length = std::min<size_t>(data[1], data.size() - 2);
+      last_words_add_text(std::string(data.begin() + 2,
+                                      data.begin() + 2 + length));
+    }
+    return;
+  }
+  // Show them now, while the computer still uses the MCU (shutdown started).
+  if (data[0] == MessageType::SHOW_LAST_WORDS) {
+    if (last_words_set() && this->display->enabled) {
+      draw_last_words();
+    }
     return;
   }
   if (this->display->enabled == false) {
@@ -75,8 +103,10 @@ TmxSSD1306::TmxSSD1306(std::vector<uint8_t> &data) {
   // setOrientation(1) turns the remap off, flipping the image.
   bool flip = (data.size() > 2) ? (data[2] != 0) : false;
 
-  this->display = new pico_ssd1306::SSD1306(i2c_port, address,
-                                            pico_ssd1306::Size::W128xH64);
+  // Don't clear the display: it keeps showing what the previous program (e.g.
+  // the status screen before ROS) left, until the first new text or image.
+  this->display = new pico_ssd1306::SSD1306(
+      i2c_port, address, pico_ssd1306::Size::W128xH64, false);
   this->display->setPostWrite(true);
   this->display->setOrientation(flip ? 1 : 0);
   // Remember it, so the boot logo uses the same orientation next power-up.
@@ -91,8 +121,26 @@ void TmxSSD1306::resetModule() {
   if (!this->display->enabled) {
     // return;
   }
-  // just show nothing when ROS is stopped
+  // Keep showing the last image, so a handover between programs (e.g. the
+  // status screen and ROS) is smooth. Only when the computer left last words
+  // (it is going down), show those.
+  if (!last_words_set()) {
+    return;
+  }
+  draw_last_words();
+}
+
+void TmxSSD1306::draw_last_words() {
+  // Finish a text or image that is still being sent, and report it as done.
+  if (this->isWriting) {
+    while (this->display->postWrite()) {
+    }
+    this->isWriting = false;
+    this->publishData({this->currentMessage, (uint8_t)this->currentLen,
+                       (uint8_t)this->display->x, this->display->enabled});
+  }
   this->frameBuffer.clear();
+  last_words_draw(this->display);
   this->display->sendBuffer();
   // sendbuffer only prepares the data, postwrite will send it in chuncks.
   while (this->display->postWrite()) {

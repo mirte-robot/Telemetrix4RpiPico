@@ -47,6 +47,8 @@
 
 #include "Telemetrix4RpiPico.hpp"
 #include "mirte_master.hpp"
+#include "boot_screen.hpp"
+#include "last_words.hpp"
 #include "sensors/sonar.hpp"
 #include "serialization.hpp"
 #include "pico/flash.h"
@@ -169,6 +171,25 @@ constexpr auto command_table = array_of<command_descriptor>(
     &write_blocking_spi, &read_blocking_spi, &set_format_spi, &spi_cs_control,
     &set_scan_delay, &encoder_new, &sensor_new, &ping, &module_new,
     &module_data, &get_id, &set_id, &feature_detect, &reset_to_bootloader);
+
+// Messages that only ask something or change reporting, without using any
+// pins (see the boot screen counter in get_next_command).
+bool uses_no_pins(void (*command_func)()) {
+  // Feature checks ("is this module or sensor type supported?") have 0 as
+  // their first data byte.
+  if ((command_func == &module_new || command_func == &sensor_new) &&
+      command_buffer[1] == 0) {
+    return true;
+  }
+  for (auto func : {&get_firmware_version, &get_pico_unique_id,
+                    &stop_all_reports, &enable_all_reports, &set_scan_delay,
+                    &ping, &get_id, &feature_detect}) {
+    if (command_func == func) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /***************************************************************************
  *                   DEBUGGING FUNCTIONS
@@ -994,6 +1015,15 @@ void get_next_command() {
     }
     command_descriptor command_entry;
     command_entry = command_table[command_buffer[0]];
+    // The computer is connected. While it only asks questions (after
+    // connecting, tmx-cpp asks for the features for a few seconds), keep the
+    // boot screen counter running. Stop it as soon as the computer sets up
+    // anything, so the I2C pins are free for its config.
+    if (uses_no_pins(command_entry.command_func)) {
+      boot_screen_computer_seen();
+    } else {
+      boot_screen_stop();
+    }
     command_entry.command_func();
 
     // reset everything
@@ -1149,6 +1179,8 @@ void ping() {
     random = rand() % 100; // create some random number to let computer side
                            // know it is the same run
   }
+  // A computer is connected: forget last words waiting for their final stage.
+  last_words_computer_connected();
   std::vector<uint8_t> out = {0,           // write len
                               PONG_REPORT, // write type
                               special_num, random};
@@ -1466,6 +1498,14 @@ void read_dht(uint dht_pin) {
 
 #define ENTRY_MAGIC 0xb105f00d
 void reset_to_bootloader() {
+  // Show the logo with a text while the bootloader updates the firmware. The
+  // text can be sent after the message id (e.g. by run_arduino.sh), older
+  // senders do not send it.
+  std::string text = "Updating MCU";
+  if (packet_size > 1) {
+    text.assign((char *)command_buffer + 1, packet_size - 1);
+  }
+  boot_screen_message(text);
   hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
   watchdog_hw->scratch[5] = ENTRY_MAGIC;
   watchdog_hw->scratch[6] = ~ENTRY_MAGIC;
@@ -1553,6 +1593,12 @@ std::vector<Module *> modules;
  ****************************************************************/
 void core1_main();
 int main() {
+  // The firmware runs, so forget the request to stay in the bootloader
+  // (reset_to_bootloader). The bootloader leaves it set when it starts the
+  // firmware after an update, and then the next watchdog reset would end up in
+  // the bootloader again, instead of in the firmware.
+  watchdog_hw->scratch[5] = 0;
+  watchdog_hw->scratch[6] = 0;
   // gpio_init(14);
   // gpio_set_dir(14, GPIO_OUT);
   // gpio_put(14, 0);
@@ -1610,6 +1656,7 @@ int main() {
   while (true) {
     // watchdog_update();
     get_next_command();
+    boot_screen_update();
 
     if (!stop_reports) {
       if (time_us_32() - last_scan >= (scan_delay)) {

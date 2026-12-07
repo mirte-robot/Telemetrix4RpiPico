@@ -7,6 +7,3 @@ extern bool is_mm;
 void mm_detect();
 
 void mm_loop();
-
-// in mirte_logo.cpp
-extern const uint8_t mirte_logo[1024];
