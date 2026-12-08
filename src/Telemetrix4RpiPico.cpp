@@ -446,7 +446,14 @@ void enable_all_reports() {
  * Use the watchdog time to reset the board.
  */
 void reset_board() {
-  reset_hardware();
+  reset_hardware(); // e.g. the OLED shows the current stage of its last words
+  if (!watchdog_enable_shutdown) {
+    // The shutdown relay counts down (Shutdown_Module): don't reboot, as that
+    // would forget the countdown, and then the power stays on. Only go to the
+    // next stage of the last words, as the boot screen does after a reboot.
+    last_words_shown();
+    return;
+  }
   watchdog_reboot(0, 0, 0);
   watchdog_enable(10, 1);
 }
@@ -1197,9 +1204,18 @@ const auto wd_timeout_time = WATCHDOG_TIME * 4000 / 5;
 bool timeout_safe() { return time_us_32() - last_ping < wd_timeout_time / 2; }
 
 void check_wd_timeout() {
-  // if watchdog is about to run out of time, reset modules
+  // if watchdog is about to run out of time, reset modules: once, not in every
+  // loop. When the shutdown relay counts down, the pings no longer count (see
+  // Shutdown_Module), and resetting in every loop would make the loop so slow
+  // that messages from the computer (e.g. the OLED last words) get lost.
+  static bool reset_done = false;
   if (time_us_32() - last_ping >= (wd_timeout_time)) {
-    reset_hardware();
+    if (!reset_done) {
+      reset_hardware();
+      reset_done = true;
+    }
+  } else {
+    reset_done = false;
   }
 }
 
