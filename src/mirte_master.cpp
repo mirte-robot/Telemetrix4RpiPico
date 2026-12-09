@@ -86,6 +86,9 @@ void detect_mm_button_hold() {
       button_hold_start_time = time_us_32();
     }
     if (time_us_32() - button_hold_start_time > 10'000'000) { // 10s
+      // The relay switches off now, but the button itself keeps the power on
+      // while it is held: tell the user to let go.
+      boot_screen_message("Release button to switch off");
       shutdown_robot_power();
     }
   } else {
